@@ -1,0 +1,9 @@
+.DS_Store
+/.build
+/Packages
+/ClaudeDog.app
+/*.xcodeproj
+/*.xcworkspace
+.swiftpm/xcode
+xcuserdata/
+DerivedData/
