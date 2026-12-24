@@ -5,29 +5,59 @@ import Foundation
 final class EnvironmentLauncher {
     private var isolatedBrowserProcess: Process?
 
+    /// 启动单个指定的受保护桌面端（注入代理环境变量）
+    @discardableResult
+    func launchSingleApp(_ targetApp: MonitoredApp, config: GuardConfig, effectiveProxyPort: Int) -> String {
+        let appPath = targetApp.appBundlePath
+        guard FileManager.default.fileExists(atPath: appPath) else {
+            return "未检测到 \(appPath)"
+        }
+
+        let scheme = config.proxyProtocol == .socks5 ? "socks5h" : "http"
+        let proxyURL = "\(scheme)://\(config.proxyHost):\(effectiveProxyPort)"
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-a", appPath]
+        var env = ProcessInfo.processInfo.environment
+        env["HTTPS_PROXY"] = proxyURL
+        env["HTTP_PROXY"] = proxyURL
+        env["ALL_PROXY"] = proxyURL
+        process.environment = env
+        try? process.run()
+        return "已放行/拉起 \(targetApp.shortName)"
+    }
+
     /// 启动目标环境（根据配置启动 Claude.app 或独立隔离浏览器）
     func launchProtectedEnvironment(config: GuardConfig, effectiveProxyPort: Int) -> String {
         var actions: [String] = []
 
-        // 1. 启动 Claude 桌面端（注入代理环境变量）
+        // 1. 启动已启用的受保护桌面端（注入代理环境变量）
         if config.launchTargetMode == .claudeDesktopAndBrowser || config.launchTargetMode == .claudeDesktopOnly {
-            let claudeAppPath = "/Applications/Claude.app"
-            if FileManager.default.fileExists(atPath: claudeAppPath) {
-                let scheme = config.proxyProtocol == .socks5 ? "socks5h" : "http"
-                let proxyURL = "\(scheme)://\(config.proxyHost):\(effectiveProxyPort)"
+            let scheme = config.proxyProtocol == .socks5 ? "socks5h" : "http"
+            let proxyURL = "\(scheme)://\(config.proxyHost):\(effectiveProxyPort)"
+            var launchedApps: [String] = []
 
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                process.arguments = ["-a", claudeAppPath]
-                var env = ProcessInfo.processInfo.environment
-                env["HTTPS_PROXY"] = proxyURL
-                env["HTTP_PROXY"] = proxyURL
-                env["ALL_PROXY"] = proxyURL
-                process.environment = env
-                try? process.run()
-                actions.append("已放行/拉起 Claude.app")
+            for targetApp in config.activeMonitoredApps {
+                let appPath = targetApp.appBundlePath
+                if FileManager.default.fileExists(atPath: appPath) {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                    process.arguments = ["-a", appPath]
+                    var env = ProcessInfo.processInfo.environment
+                    env["HTTPS_PROXY"] = proxyURL
+                    env["HTTP_PROXY"] = proxyURL
+                    env["ALL_PROXY"] = proxyURL
+                    process.environment = env
+                    try? process.run()
+                    launchedApps.append(targetApp.shortName)
+                }
+            }
+
+            if !launchedApps.isEmpty {
+                actions.append("已放行/拉起 \(launchedApps.joined(separator: "、"))")
             } else if config.launchTargetMode == .claudeDesktopOnly {
-                actions.append("守护已就绪（未检测到 /Applications/Claude.app，可随时启动）")
+                actions.append("守护已就绪（未检测到已选桌面端，可随时启动）")
             }
         }
 

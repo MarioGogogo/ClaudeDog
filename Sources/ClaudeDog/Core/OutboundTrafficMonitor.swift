@@ -3,7 +3,7 @@ import Foundation
 /// 实时出口请求日志条目
 struct OutboundLogEntry: Identifiable, Equatable {
     enum Category: String, Equatable {
-        case claudeProcess = "Claude 请求"
+        case claudeProcess = "应用请求"
         case guardProbe = "守卫探针"
         case alert = "安全告警"
     }
@@ -31,8 +31,9 @@ final class OutboundTrafficMonitor {
 
     var onNewEntries: (([OutboundLogEntry]) -> Void)?
 
-    /// 启动实时进程出口连接监测（每 1.5 秒抓取一次 Claude 相关进程的所有对外 TCP 连接）
+    /// 启动实时进程出口连接监测（每 1.5 秒抓取一次受保护桌面端相关进程的所有对外 TCP 连接）
     func start(
+        monitoredApps: @escaping () -> [MonitoredApp] = { MonitoredApp.allCases },
         expectedExitIP: @escaping () -> String,
         activeRouteLabel: @escaping () -> String
     ) {
@@ -42,7 +43,8 @@ final class OutboundTrafficMonitor {
         let timer = DispatchSource.makeTimerSource(queue: scanQueue)
         timer.schedule(deadline: .now() + 0.2, repeating: 1.5)
         timer.setEventHandler { [weak self] in
-            self?.scanClaudeSockets(
+            self?.scanMonitoredSockets(
+                apps: monitoredApps(),
                 expectedExitIP: expectedExitIP(),
                 activeRouteLabel: activeRouteLabel()
             )
@@ -57,11 +59,18 @@ final class OutboundTrafficMonitor {
         seenSocketKeys.removeAll()
     }
 
-    private func scanClaudeSockets(expectedExitIP: String, activeRouteLabel: String) {
+    private func scanMonitoredSockets(apps: [MonitoredApp], expectedExitIP: String, activeRouteLabel: String) {
+        let cmdNames = Array(Set(apps.flatMap(\.lsofCommandNames)))
+        guard !cmdNames.isEmpty else { return }
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        // 使用 -a (逻辑与) 严格只查询 Claude / claude 客户端进程的活跃 TCP 连接
-        proc.arguments = ["-a", "-iTCP", "-sTCP:ESTABLISHED,SYN_SENT", "-n", "-P", "-c", "Claude", "-c", "claude"]
+        // 使用 -a (逻辑与) 严格只查询受保护客户端进程的活跃 TCP 连接，+c 0 避免截断长进程名
+        var args = ["+c", "0", "-a", "-iTCP", "-sTCP:ESTABLISHED,SYN_SENT", "-n", "-P"]
+        for name in cmdNames {
+            args.append(contentsOf: ["-c", name])
+        }
+        proc.arguments = args
 
         let pipe = Pipe()
         proc.standardOutput = pipe
@@ -90,8 +99,14 @@ final class OutboundTrafficMonitor {
 
             let cmd = columns[0].replacingOccurrences(of: "\\x20", with: " ")
             let lowerCmd = cmd.lowercased()
-            // 严格只保留 Claude 客户端进程 (Claude.app / Claude Helper / claude CLI)，排除 ClaudeDog 及 xray 等其他进程
-            guard lowerCmd.hasPrefix("claude"), !lowerCmd.contains("claudedog") else {
+            // 严格只保留受保护的客户端进程，排除 ClaudeDog 及 xray 等其他进程
+            let isMonitoredCmd = !lowerCmd.contains("claudedog") && apps.contains { app in
+                app.lsofCommandNames.contains {
+                    let target = $0.lowercased()
+                    return lowerCmd.hasPrefix(target) || target.hasPrefix(lowerCmd)
+                }
+            }
+            guard isMonitoredCmd else {
                 continue
             }
 

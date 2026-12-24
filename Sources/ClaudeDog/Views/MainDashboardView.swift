@@ -309,6 +309,120 @@ struct MainDashboardView: View {
         .sheet(isPresented: $appState.isShowingSettings) {
             SettingsSheetView(appState: appState)
         }
+        .sheet(isPresented: $appState.showLaunchAppPicker) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.green.opacity(isLight ? 0.16 : 0.22))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "checkmark.shield.fill")
+                            .foregroundColor(.green)
+                            .font(.system(size: 20))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("安全通道已就绪")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(primaryText)
+                        Text("请选择现在要打开的桌面端（其余应用可随时手动打开）")
+                            .font(.caption)
+                            .foregroundColor(secondaryText)
+                    }
+                    Spacer()
+                }
+
+                VStack(spacing: 10) {
+                    ForEach(appState.config.activeMonitoredApps) { targetApp in
+                        let isInstalled = FileManager.default.fileExists(atPath: targetApp.appBundlePath)
+                        Button {
+                            appState.launchSelectedApp(targetApp)
+                            appState.showLaunchAppPicker = false
+                        } label: {
+                            HStack(spacing: 12) {
+                                if isInstalled {
+                                    Image(nsImage: NSWorkspace.shared.icon(forFile: targetApp.appBundlePath))
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 32, height: 32)
+                                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                                } else {
+                                    Image(systemName: "app.dashed")
+                                        .font(.system(size: 24))
+                                        .foregroundColor(mutedText)
+                                        .frame(width: 32, height: 32)
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(targetApp.displayName)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(primaryText)
+                                    Text(isInstalled ? targetApp.appBundlePath : "未检测到本地安装")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(mutedText)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                Text(isInstalled ? "打开 →" : "未安装")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(isInstalled ? .white : mutedText)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule()
+                                            .fill(isInstalled
+                                                  ? LinearGradient(
+                                                      colors: [Color(red: 0.35, green: 0.45, blue: 0.98), Color(red: 0.48, green: 0.38, blue: 0.96)],
+                                                      startPoint: .leading,
+                                                      endPoint: .trailing
+                                                  )
+                                                  : LinearGradient(colors: [Color.secondary.opacity(0.2)], startPoint: .leading, endPoint: .trailing))
+                                    )
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(innerBoxBg)
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(borderGlow, lineWidth: 1)
+                            )
+                            .shadow(color: cardShadowColor, radius: 4, x: 0, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isInstalled)
+                    }
+                }
+
+                Button {
+                    appState.showLaunchAppPicker = false
+                } label: {
+                    Text("暂不打开，稍后手动启动")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(secondaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(innerBoxBg.opacity(0.7))
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(borderGlow, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(20)
+            .frame(width: 400)
+            .background(
+                LinearGradient(
+                    colors: bgGradientColors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
     }
 
     private var filteredLogs: [OutboundLogEntry] {
@@ -427,7 +541,7 @@ struct MainDashboardView: View {
                                         .foregroundColor(item.isSafe ? emeraldText : dangerText)
                                         .fontWeight(.medium)
                                         .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
+                                        .truncationMode(.tail)
                                 }
                                 .font(.system(size: 10.5, design: .monospaced))
                                 .padding(.horizontal, 10)

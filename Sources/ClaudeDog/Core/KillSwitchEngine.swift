@@ -16,24 +16,31 @@ final class KillSwitchEngine {
     /// 当拦截到用户在未就绪状态手动打开 Claude 时回调
     var onBlockedUnauthorizedLaunch: ((String) -> Void)?
 
-    /// 检查当前是否有 Claude 桌面端进程正在运行
-    static func runningClaudeProcesses() -> [(pid: pid_t, name: String)] {
+    /// 检查当前是否有受保护的桌面端进程正在运行
+    static func runningMonitoredProcesses(for apps: [MonitoredApp] = MonitoredApp.allCases) -> [(pid: pid_t, name: String)] {
         var result: [(pid: pid_t, name: String)] = []
         for app in NSWorkspace.shared.runningApplications {
             let bundleID = app.bundleIdentifier ?? ""
             let name = app.localizedName ?? ""
-            if bundleID.contains("com.anthropic.claudefordesktop") ||
-               bundleID.lowercased().contains("claude") && !bundleID.contains("claudedog") ||
-               (name.hasPrefix("Claude") && !name.contains("ClaudeDog")) {
+            if apps.contains(where: { $0.matches(bundleID: bundleID, localizedName: name) }) {
                 result.append((pid: app.processIdentifier, name: "\(name) (PID: \(app.processIdentifier))"))
             }
         }
         return result
     }
 
-    /// 零延迟发送 SIGKILL (9) 强制终止所有 Claude 桌面端、Electron Helper 及可选 CLI 进程
+    /// 兼容旧调用：检查当前是否有 Claude 桌面端进程正在运行
+    static func runningClaudeProcesses() -> [(pid: pid_t, name: String)] {
+        runningMonitoredProcesses(for: [.claude])
+    }
+
+    /// 零延迟发送 SIGKILL (9) 强制终止所有受保护的桌面端、Helper 及可选 CLI 进程
     @discardableResult
-    static func killClaudeImmediately(includeCLI: Bool, reason: String) -> KillSwitchReport {
+    static func killImmediately(
+        apps: [MonitoredApp] = MonitoredApp.allCases,
+        includeCLI: Bool,
+        reason: String
+    ) -> KillSwitchReport {
         var killedList: [String] = []
         let myPID = ProcessInfo.processInfo.processIdentifier
 
@@ -45,24 +52,23 @@ final class KillSwitchEngine {
             let bundleID = app.bundleIdentifier ?? ""
             let name = app.localizedName ?? ""
 
-            let isClaudeDesktop = bundleID.contains("com.anthropic.claudefordesktop")
-                || (name.hasPrefix("Claude") && !name.contains("ClaudeDog"))
-
-            if isClaudeDesktop {
+            if apps.contains(where: { $0.matches(bundleID: bundleID, localizedName: name) }) {
                 kill(pid, SIGKILL)
                 killedList.append("\(name)[\(pid)]")
             }
         }
 
-        // 2. 兜底使用 pkill -9 清理可能残留的 Claude Helper (Renderer / GPU / MCP 子进程)
-        let pkillDesktop = Process()
-        pkillDesktop.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        pkillDesktop.arguments = ["-9", "-f", "Claude.app/Contents"]
-        try? pkillDesktop.run()
-        pkillDesktop.waitUntilExit()
+        // 2. 兜底使用 pkill -9 清理可能残留的 Helper (Renderer / GPU / MCP 子进程)
+        for targetApp in apps {
+            let pkillDesktop = Process()
+            pkillDesktop.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            pkillDesktop.arguments = ["-9", "-f", targetApp.pkillPattern]
+            try? pkillDesktop.run()
+            pkillDesktop.waitUntilExit()
+        }
 
         // 3. 如开启 CLI 联动强杀，同时清理终端 claude CLI 进程
-        if includeCLI {
+        if includeCLI && apps.contains(.claude) {
             let pkillCLI = Process()
             pkillCLI.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
             pkillCLI.arguments = ["-9", "-x", "claude"]
@@ -74,12 +80,21 @@ final class KillSwitchEngine {
         return KillSwitchReport(
             timestamp: Date(),
             reason: reason,
-            killedProcesses: killedList.isEmpty ? ["无活跃 Claude 进程（已完成通道锁定）"] : killedList
+            killedProcesses: killedList.isEmpty ? ["无活跃受保护进程（已完成通道锁定）"] : killedList
         )
     }
 
-    /// 启动 NSWorkspace 进程启动监听：在未进入安全通道前，拦截用户手动点击打开 Claude.app
-    func startLaunchInterceptor(shouldBlock: @escaping () -> Bool) {
+    /// 兼容旧调用
+    @discardableResult
+    static func killClaudeImmediately(includeCLI: Bool, reason: String) -> KillSwitchReport {
+        killImmediately(apps: [.claude], includeCLI: includeCLI, reason: reason)
+    }
+
+    /// 启动 NSWorkspace 进程启动监听：在未进入安全通道前，拦截用户手动点击打开受保护桌面端
+    func startLaunchInterceptor(
+        monitoredApps: @escaping () -> [MonitoredApp] = { MonitoredApp.allCases },
+        shouldBlock: @escaping () -> Bool
+    ) {
         stopLaunchInterceptor()
 
         launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -93,10 +108,10 @@ final class KillSwitchEngine {
             }
             let bundleID = app.bundleIdentifier ?? ""
             let name = app.localizedName ?? ""
-            if bundleID.contains("com.anthropic.claudefordesktop") ||
-               (name.hasPrefix("Claude") && !name.contains("ClaudeDog")) {
+            let activeApps = monitoredApps()
+            if let matched = activeApps.first(where: { $0.matches(bundleID: bundleID, localizedName: name) }) {
                 kill(app.processIdentifier, SIGKILL)
-                self?.onBlockedUnauthorizedLaunch?("已拦截未验证启动：请先在通道守卫中完成住宅 IP 校验并点击「确认进入」。")
+                self?.onBlockedUnauthorizedLaunch?("已拦截未验证启动 (\(matched.shortName))：请先在通道守卫中完成住宅 IP 校验并点击「确认进入」。")
             }
         }
     }

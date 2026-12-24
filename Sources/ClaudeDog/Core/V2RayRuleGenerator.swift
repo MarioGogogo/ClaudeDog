@@ -8,6 +8,20 @@ enum V2RayRuleGenerator {
         let port = config.proxyPort
         let expectedIP = config.expectedIP.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let processList = config.activeMonitoredApps
+            .flatMap(\.processNamesForV2Ray)
+            .map { "                  \"\($0)\"" }
+            .joined(separator: ",\n")
+
+        let appDomains = config.activeMonitoredApps
+            .flatMap(\.domainsForV2Ray)
+        let allDomains = (["geosite:anthropic"] + appDomains + [
+            "domain:cloudflare.com",
+            "domain:one.one.one.one",
+            "domain:api.ipify.org"
+        ]).map { "                  \"\($0)\"" }
+          .joined(separator: ",\n")
+
         return """
         {
           "_comment": "ClaudeDog 双重锁死配置 — 严禁将 claude-residential 放入 balancer 或 urltest",
@@ -17,24 +31,14 @@ enum V2RayRuleGenerator {
               {
                 "type": "field",
                 "process": [
-                  "Claude",
-                  "Claude Helper",
-                  "Claude Helper (Renderer)",
-                  "Claude Helper (GPU)",
-                  "Claude Helper (Plugin)",
-                  "claude"
+        \(processList)
                 ],
                 "outboundTag": "claude-residential"
               },
               {
                 "type": "field",
                 "domain": [
-                  "geosite:anthropic",
-                  "domain:claude.ai",
-                  "domain:anthropic.com",
-                  "domain:cloudflare.com",
-                  "domain:one.one.one.one",
-                  "domain:api.ipify.org"
+        \(allDomains)
                 ],
                 "outboundTag": "claude-residential"
               }

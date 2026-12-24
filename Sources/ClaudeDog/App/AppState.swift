@@ -32,6 +32,7 @@ final class AppState: ObservableObject {
     @Published var effectiveRelayPort: Int = 0
     @Published var outboundLogs: [OutboundLogEntry] = []
     @Published var isLogDrawerExpanded: Bool = false
+    @Published var showLaunchAppPicker: Bool = false
     @Published var showOnlyClaudeRequestsInLog: Bool = false
 
     private let networkWatcher = NetworkWatcher()
@@ -75,14 +76,19 @@ final class AppState: ObservableObject {
             }
         }
 
-        killSwitchEngine.startLaunchInterceptor { [weak self] in
-            guard let self else { return false }
-            guard self.config.blockClaudeWhenInactive else { return false }
-            if case .active = self.state {
-                return false
+        killSwitchEngine.startLaunchInterceptor(
+            monitoredApps: { [weak self] in
+                self?.config.activeMonitoredApps ?? MonitoredApp.allCases
+            },
+            shouldBlock: { [weak self] in
+                guard let self else { return false }
+                guard self.config.blockClaudeWhenInactive else { return false }
+                if case .active = self.state {
+                    return false
+                }
+                return true
             }
-            return true
-        }
+        )
 
         networkWatcher.onTunLost = { [weak self] detail in
             Task { @MainActor in
@@ -241,11 +247,16 @@ final class AppState: ObservableObject {
         self.consecutiveFailureCount = 0
         self.isLogDrawerExpanded = true
 
-        let launchInfo = environmentLauncher.launchProtectedEnvironment(
-            config: config,
-            effectiveProxyPort: currentEffectiveProxyPort
-        )
-        self.statusBannerMessage = "检查通过 · 登录网页可能需要验证 (\(launchInfo))"
+        if config.launchTargetMode != .isolatedBrowserOnly && config.activeMonitoredApps.count > 1 {
+            self.showLaunchAppPicker = true
+            self.statusBannerMessage = "通道已锁定 · 请选择要打开的桌面端（其余可随时手动打开）"
+        } else {
+            let launchInfo = environmentLauncher.launchProtectedEnvironment(
+                config: config,
+                effectiveProxyPort: currentEffectiveProxyPort
+            )
+            self.statusBannerMessage = "检查通过 · 登录网页可能需要验证 (\(launchInfo))"
+        }
 
         // 启动秒级 utun 监测
         networkWatcher.startMonitoring(
@@ -253,8 +264,11 @@ final class AppState: ObservableObject {
             expectedSubnetPrefix: config.expectedTunSubnetPrefix
         )
 
-        // 启动 Claude 进程实时出口请求扫描 (lsof)
+        // 启动受保护桌面端实时出口请求扫描 (lsof)
         trafficMonitor.start(
+            monitoredApps: { [weak self] in
+                self?.config.activeMonitoredApps ?? MonitoredApp.allCases
+            },
             expectedExitIP: { [weak self] in
                 self?.lastProbeResult?.ip ?? self?.config.expectedIP ?? ""
             },
@@ -280,14 +294,15 @@ final class AppState: ObservableObject {
         effectiveRelayPort = 0
         consecutiveFailureCount = 0
 
-        let report = KillSwitchEngine.killClaudeImmediately(
+        let report = KillSwitchEngine.killImmediately(
+            apps: config.activeMonitoredApps,
             includeCLI: true,
             reason: "用户主动点击断开通道"
         )
         environmentLauncher.terminateIsolatedBrowserImmediately()
 
         state = .idle
-        statusBannerMessage = "已断开通道并关闭 Claude 窗口/进程与终端任务 (\(report.killedProcesses.joined(separator: ", ")))"
+        statusBannerMessage = "已断开通道并关闭受保护桌面端与终端任务 (\(report.killedProcesses.joined(separator: ", ")))"
         appendLogEntries([
             OutboundLogEntry(
                 timestamp: Date(),
@@ -300,6 +315,16 @@ final class AppState: ObservableObject {
         ])
     }
 
+    /// 按用户点击拉起指定的受保护桌面端
+    func launchSelectedApp(_ app: MonitoredApp) {
+        let info = environmentLauncher.launchSingleApp(
+            app,
+            config: config,
+            effectiveProxyPort: currentEffectiveProxyPort
+        )
+        statusBannerMessage = "通道守护中 · \(info)"
+    }
+
     /// 4. 触发毫秒级熔断强杀 (Kill-Switch)
     func triggerKillSwitch(reason: String) {
         heartbeatTask?.cancel()
@@ -307,8 +332,9 @@ final class AppState: ObservableObject {
         networkWatcher.stopMonitoring()
         trafficMonitor.stop()
 
-        // 零延迟 SIGKILL 强杀 Claude 全家桶进程 + 关闭隔离浏览器
-        let report = KillSwitchEngine.killClaudeImmediately(
+        // 零延迟 SIGKILL 强杀受保护桌面端全家桶进程 + 关闭隔离浏览器
+        let report = KillSwitchEngine.killImmediately(
+            apps: config.activeMonitoredApps,
             includeCLI: config.killClaudeCLIOnTrip,
             reason: reason
         )

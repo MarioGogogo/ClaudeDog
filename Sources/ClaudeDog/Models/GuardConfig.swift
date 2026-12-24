@@ -23,6 +23,98 @@ enum ProxyProtocolType: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// 受保护的桌面端目标应用
+enum MonitoredApp: String, Codable, CaseIterable, Identifiable, Hashable {
+    case claude = "claude"
+    case chatgpt = "chatgpt"
+    case antigravity = "antigravity"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .chatgpt: return "ChatGPT"
+        case .antigravity: return "Antigravity (反重力)"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .chatgpt: return "ChatGPT"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
+    var bundleIdentifiers: [String] {
+        switch self {
+        case .claude: return ["com.anthropic.claudefordesktop"]
+        case .chatgpt: return ["com.openai.chat", "com.openai.codex"]
+        case .antigravity: return ["com.google.antigravity"]
+        }
+    }
+
+    var appBundlePath: String {
+        switch self {
+        case .claude: return "/Applications/Claude.app"
+        case .chatgpt: return "/Applications/ChatGPT.app"
+        case .antigravity: return "/Applications/Antigravity.app"
+        }
+    }
+
+    var pkillPattern: String {
+        switch self {
+        case .claude: return "Claude.app/Contents"
+        case .chatgpt: return "ChatGPT.app/Contents"
+        case .antigravity: return "Antigravity.app/Contents"
+        }
+    }
+
+    var lsofCommandNames: [String] {
+        switch self {
+        case .claude: return ["Claude", "claude"]
+        case .chatgpt: return ["ChatGPT"]
+        case .antigravity: return ["Antigravity"]
+        }
+    }
+
+    var processNamesForV2Ray: [String] {
+        switch self {
+        case .claude:
+            return ["Claude", "Claude Helper", "Claude Helper (Renderer)", "Claude Helper (GPU)", "Claude Helper (Plugin)", "claude"]
+        case .chatgpt:
+            return ["ChatGPT", "ChatGPT Helper", "ChatGPT Helper (Renderer)", "ChatGPT Helper (GPU)"]
+        case .antigravity:
+            return ["Antigravity", "Antigravity Helper", "Antigravity Helper (Renderer)", "Antigravity Helper (GPU)", "Antigravity Helper (Plugin)"]
+        }
+    }
+
+    var domainsForV2Ray: [String] {
+        switch self {
+        case .claude: return ["domain:claude.ai", "domain:anthropic.com"]
+        case .chatgpt: return ["domain:chatgpt.com", "domain:openai.com", "domain:oaistatic.com", "domain:oaiusercontent.com"]
+        case .antigravity: return ["domain:antigravity.google", "domain:googleapis.com"]
+        }
+    }
+
+    func matches(bundleID: String, localizedName: String) -> Bool {
+        let lowerBundle = bundleID.lowercased()
+        if bundleIdentifiers.contains(where: { lowerBundle.contains($0.lowercased()) }) {
+            return true
+        }
+        switch self {
+        case .claude:
+            return (lowerBundle.contains("claude") && !lowerBundle.contains("claudedog")) ||
+                   (localizedName.hasPrefix("Claude") && !localizedName.contains("ClaudeDog"))
+        case .chatgpt:
+            return localizedName.hasPrefix("ChatGPT")
+        case .antigravity:
+            return localizedName.hasPrefix("Antigravity")
+        }
+    }
+}
+
 /// 启动目标隔离方式
 enum LaunchTargetMode: String, Codable, CaseIterable, Identifiable {
     case claudeDesktopAndBrowser = "both"
@@ -84,10 +176,22 @@ struct GuardConfig: Codable, Equatable {
     var targetURL: String
     /// 是否使用青春亮色主题（默认开启 true，可一键切换暗色主题）
     var useLightTheme: Bool? = true
+    /// 需要监听与保护的桌面端应用列表
+    var monitoredApps: [MonitoredApp]? = MonitoredApp.allCases
 
     var isLightTheme: Bool {
         get { useLightTheme ?? true }
         set { useLightTheme = newValue }
+    }
+
+    var activeMonitoredApps: [MonitoredApp] {
+        get {
+            let apps = monitoredApps ?? MonitoredApp.allCases
+            return apps.isEmpty ? [.claude] : apps
+        }
+        set {
+            monitoredApps = newValue
+        }
     }
 
     static let `default` = GuardConfig(
@@ -109,7 +213,8 @@ struct GuardConfig: Codable, Equatable {
         killClaudeCLIOnTrip: true,
         launchTargetMode: .claudeDesktopAndBrowser,
         targetURL: "https://claude.ai",
-        useLightTheme: true
+        useLightTheme: true,
+        monitoredApps: MonitoredApp.allCases
     )
 
     private static let storageKey = "com.claudedog.guardconfig.v1"

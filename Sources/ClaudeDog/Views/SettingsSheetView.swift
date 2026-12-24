@@ -185,8 +185,31 @@ struct SettingsSheetView: View {
                                     .frame(width: 50)
                             }
 
-                            Toggle("未进入通道前，自动拦截用户手动打开 Claude.app", isOn: $appState.config.blockClaudeWhenInactive)
+                            Toggle("未进入通道前，自动拦截用户手动打开受保护桌面端", isOn: $appState.config.blockClaudeWhenInactive)
                             Toggle("触发熔断时，同时强杀终端 `claude` Code CLI 进程", isOn: $appState.config.killClaudeCLIOnTrip)
+
+                            Divider().padding(.vertical, 2)
+                            Text("监听与保护目标桌面端：")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            HStack(spacing: 14) {
+                                ForEach(MonitoredApp.allCases) { targetApp in
+                                    Toggle(targetApp.displayName, isOn: Binding(
+                                        get: { appState.config.activeMonitoredApps.contains(targetApp) },
+                                        set: { isOn in
+                                            var current = appState.config.activeMonitoredApps
+                                            if isOn {
+                                                if !current.contains(targetApp) {
+                                                    current.append(targetApp)
+                                                }
+                                            } else if current.count > 1 {
+                                                current.removeAll { $0 == targetApp }
+                                            }
+                                            appState.config.activeMonitoredApps = current
+                                        }
+                                    ))
+                                }
+                            }
                         }
                         .padding(8)
                     }
