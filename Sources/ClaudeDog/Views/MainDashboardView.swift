@@ -4,7 +4,7 @@ import SwiftUI
 struct PortalDoorIconView: View {
     let state: ChannelGuardState
     let isLight: Bool
-    @State private var pulse: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var strokeColors: [Color] {
         switch state {
@@ -22,6 +22,16 @@ struct PortalDoorIconView: View {
     }
 
     var body: some View {
+        // 用时间计算视觉效果，避免重复动画事务影响窗口布局。
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4)
+            let intensity = reduceMotion ? 0 : (1 - cos(phase * .pi / 2)) / 2
+            logo(intensity: intensity)
+        }
+        .frame(width: 92, height: 92)
+    }
+
+    private func logo(intensity: Double) -> some View {
         ZStack {
             // 背景双层活力呼吸柔光晕
             Circle()
@@ -31,25 +41,20 @@ struct PortalDoorIconView: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
-                    .opacity(pulse ? (isLight ? 0.32 : 0.26) : (isLight ? 0.14 : 0.10))
+                    .opacity(isLight ? 0.14 + 0.18 * intensity : 0.10 + 0.16 * intensity)
                 )
                 .frame(width: 92, height: 92)
                 .blur(radius: 16)
 
             // 专属柴犬守卫 Logo
             AppLogoProvider.logoImage(size: 82)
-                .scaleEffect(pulse ? 1.03 : 0.98)
+                .scaleEffect(0.98 + 0.05 * intensity)
                 .shadow(
                     color: (strokeColors.first ?? .blue).opacity(isLight ? 0.25 : 0.38),
                     radius: 10,
                     x: 0,
                     y: 4
                 )
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
         }
     }
 }
@@ -59,6 +64,14 @@ struct MainDashboardView: View {
     @ObservedObject var appState: AppState
     @State private var logPanelHeight: CGFloat = 240
     @State private var dragStartHeight: CGFloat? = nil
+
+    private static let versionLabel: String? = {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+            return nil
+        }
+        return "v\(version) · 构建 \(build)"
+    }()
 
     private var isLight: Bool {
         appState.config.isLightTheme
@@ -216,96 +229,109 @@ struct MainDashboardView: View {
         }
     }
 
-    var body: some View {
-        ZStack(alignment: .top) {
-            // 底层渐变背景 + 亮色模式下的青春多巴胺弥散光斑
-            ZStack {
-                LinearGradient(
-                    colors: bgGradientColors,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+    private var dashboardBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: bgGradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
 
-                if isLight {
-                    // 左上电光蓝紫柔光球
-                    Circle()
-                        .fill(Color(red: 0.44, green: 0.48, blue: 1.0).opacity(0.22))
-                        .frame(width: 250, height: 250)
-                        .blur(radius: 55)
-                        .offset(x: -135, y: -115)
+            if isLight {
+                // 左上电光蓝紫柔光球
+                Circle()
+                    .fill(Color(red: 0.44, green: 0.48, blue: 1.0).opacity(0.22))
+                    .frame(width: 250, height: 250)
+                    .blur(radius: 55)
+                    .offset(x: -135, y: -115)
 
-                    // 右侧珊瑚蜜桃粉柔光球
-                    Circle()
-                        .fill(Color(red: 1.0, green: 0.48, blue: 0.70).opacity(0.18))
-                        .frame(width: 230, height: 230)
-                        .blur(radius: 55)
-                        .offset(x: 145, y: 45)
+                // 右侧珊瑚蜜桃粉柔光球
+                Circle()
+                    .fill(Color(red: 1.0, green: 0.48, blue: 0.70).opacity(0.18))
+                    .frame(width: 230, height: 230)
+                    .blur(radius: 55)
+                    .offset(x: 145, y: 45)
 
-                    // 底部薄荷青绿柔光球
-                    Circle()
-                        .fill(Color(red: 0.20, green: 0.88, blue: 0.74).opacity(0.16))
-                        .frame(width: 220, height: 220)
-                        .blur(radius: 50)
-                        .offset(x: -40, y: 240)
-                }
-            }
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // 顶部快捷工具栏（TUN 状态指示 / 亮暗主题一键切换 / 配置参数）
-                topToolbar
-                    .padding(.horizontal, 20)
-                    .padding(.top, 14)
-
-                // 顶部大门图标 + 主标题 + 副标题（固定顶部间距，不随窗口拉高下掉）
-                VStack(spacing: 8) {
-                    PortalDoorIconView(state: appState.state, isLight: isLight)
-
-                    Text(mainTitleText)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .foregroundColor(primaryText)
-                        .tracking(1.0)
-
-                    Text(subtitleText)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundColor(secondaryText)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .padding(.horizontal, 24)
-                }
-                .padding(.top, 10)
-                .padding(.bottom, 18)
-
-                // 核心数据看板
-                centralDataCard
-                    .padding(.horizontal, 26)
-
-                // 双按钮操作区
-                dualActionButtons
-                    .padding(.horizontal, 26)
-                    .padding(.top, 20)
-
-                // 底部两行小字说明
-                VStack(spacing: 5) {
-                    Text("此处仅检测 Claude 专用通道，普通浏览器使用自己的出口。")
-                    Text("断开通道将立即关闭 Claude 窗口、进程与终端任务，防止切节点或断网时泄漏 IP。")
-                }
-                .font(.system(size: 11.5, weight: .regular))
-                .foregroundColor(mutedText)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-                .padding(.bottom, appState.isLogDrawerExpanded ? 10 : 14)
-
-                // 底部可展开的「实时出口请求地址日志」抽屉窗口
-                outboundLogDrawer
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 14)
+                // 底部薄荷青绿柔光球
+                Circle()
+                    .fill(Color(red: 0.20, green: 0.88, blue: 0.74).opacity(0.16))
+                    .frame(width: 220, height: 220)
+                    .blur(radius: 50)
+                    .offset(x: -40, y: 240)
             }
         }
         .animation(.easeInOut(duration: 0.22), value: isLight)
-        .coordinateSpace(name: "dashboardSpace")
+        .ignoresSafeArea()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 顶部快捷工具栏（TUN 状态指示 / 亮暗主题一键切换 / 配置参数）
+            topToolbar
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+
+            // 顶部大门图标 + 主标题 + 副标题（固定顶部间距，不随窗口拉高下掉）
+            VStack(spacing: 8) {
+                PortalDoorIconView(state: appState.state, isLight: isLight)
+
+                Text(mainTitleText)
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .foregroundColor(primaryText)
+                    .tracking(1.0)
+
+                Text(subtitleText)
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundColor(secondaryText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 24)
+            }
+            .padding(.top, 10)
+            .padding(.bottom, 18)
+
+            // 核心数据看板
+            centralDataCard
+                .padding(.horizontal, 26)
+
+            // 双按钮操作区
+            dualActionButtons
+                .padding(.horizontal, 26)
+                .padding(.top, 20)
+
+            // 底部两行小字说明
+            VStack(spacing: 5) {
+                Text("此处仅检测 Claude 专用通道，普通浏览器使用自己的出口。")
+                Text("断开通道将立即关闭 Claude 窗口、进程与终端任务，防止切节点或断网时泄漏 IP。")
+            }
+            .font(.system(size: 11.5, weight: .regular))
+            .foregroundColor(mutedText)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, appState.isLogDrawerExpanded ? 10 : 14)
+
+            // 底部可展开的「实时出口请求地址日志」抽屉窗口
+            outboundLogDrawer
+                .padding(.horizontal, 20)
+                .padding(.bottom, 14)
+
+            if let versionLabel = Self.versionLabel {
+                Spacer(minLength: 0)
+
+                Text(versionLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+            }
+        }
         .frame(width: 450)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background { dashboardBackground }
+        .coordinateSpace(name: "dashboardSpace")
         .sheet(isPresented: $appState.isShowingSettings) {
             SettingsSheetView(appState: appState)
         }
@@ -682,9 +708,7 @@ struct MainDashboardView: View {
 
             // 亮色 / 暗色主题一键切换胶囊按钮
             Button {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    appState.config.isLightTheme.toggle()
-                }
+                appState.config.isLightTheme.toggle()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: isLight ? "sun.max.fill" : "moon.stars.fill")
